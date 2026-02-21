@@ -25,22 +25,27 @@ def print_banner():
 
 def display_scene(scene_text: str, options: list[str], scene_num: int):
     """
-    Display a story scene with options.
+    Display a story scene with options and current environment.
     
     Args:
         scene_text: The scene narrative
         options: List of two choice options
         scene_num: Current scene number
     """
+    env = story_state.get("environment", {})
+    location = env.get("location_name", "")
+
     print(f"\n{'─' * 62}")
-    print(f"  ✦ SCENE {scene_num}")
-    print(f"{'─' * 62}\n")
-    
-    # Word-wrap at ~60 chars for readability
+    print(f"  ✦ SCENE {scene_num}", end="")
+    if location:
+        print(f"  │  📍 {location}", end="")
+    print(f"\n{'─' * 62}\n")
+
+    # Word-wrap at ~58 chars for readability
     words = scene_text.split()
     line = ""
     for word in words:
-        if len(line) + len(word) + 1 > 60:
+        if len(line) + len(word) + 1 > 58:
             print("  " + line)
             line = word
         else:
@@ -60,9 +65,9 @@ def get_user_choice() -> str:
     Prompt user for their choice or command.
     
     Returns:
-        str: User input (1, 2, status, or quit)
+        str: User input (1, 2, status, env, or quit)
     """
-    return input("👉 Your choice (1 or 2) | 'status' | 'quit': ").strip().lower()
+    return input("👉 Your choice (1 or 2) | 'status' | 'env' | 'quit': ").strip().lower()
 
 
 def handle_choice_loop(run_agent, llm) -> bool:
@@ -88,6 +93,17 @@ def handle_choice_loop(run_agent, llm) -> bool:
         # Handle status request
         if user_input == "status":
             print("\n" + run_agent("show story status") + "\n")
+            continue
+
+        # Handle environment prompt display
+        if user_input == "env":
+            env = story_state.get("environment", {})
+            if env.get("environment_prompt"):
+                print(f"\n🌍 Location: {env['location_name']}")
+                print(f"   Since scene: {env['since_scene']}")
+                print(f"   3D Prompt:\n   {env['environment_prompt']}\n")
+            else:
+                print("\n🌍 No environment generated yet.\n")
             continue
 
         # Validate choice

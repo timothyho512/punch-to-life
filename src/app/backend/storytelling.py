@@ -15,11 +15,16 @@ from tools import start_story, choose_option, get_story_status, set_story_state
 # ─────────────────────────────────────────────
 story_state = {
     "context": "",
-    "history": [],       # list of (scene_text, chosen_option)
+    "history": [],           # list of (scene_text, chosen_option)
     "current_scene": "",
     "options": [],
     "scene_number": 0,
     "active": False,
+    "environment": {         # 3D environment tracking
+        "location_name": "",
+        "environment_prompt": "",
+        "since_scene": 0,
+    },
 }
 
 

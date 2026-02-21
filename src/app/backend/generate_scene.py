@@ -1,6 +1,7 @@
 """
 Scene generation module with user input prompts.
-Handles LLM calls to generate story scenes and collect user input.
+Handles LLM calls to generate story scenes, collect user input,
+and track environment changes for 3D scene generation.
 """
 
 from langchain_openai import ChatOpenAI
@@ -20,31 +21,43 @@ def get_initial_premise() -> str:
     return premise
 
 
-def generate_scene(llm: ChatOpenAI, story_state: dict, is_opening: bool, trigger: str) -> tuple[str, list[str]]:
+def generate_scene(
+    llm: ChatOpenAI,
+    story_state: dict,
+    is_opening: bool,
+    trigger: str,
+) -> tuple[str, list[str]]:
     """
-    Generate a story scene + 2 options using the LLM directly.
-    
+    Generate a SHORT story scene + 2 options using the LLM.
+    Scenes are kept to 1-2 concise paragraphs for readability.
+
     Args:
         llm: Language model instance
         story_state: Global story state dictionary
         is_opening: Whether this is the opening scene
         trigger: Story premise (opening) or user choice (continuation)
-        
+
     Returns:
         tuple: (scene_text, [option1, option2])
     """
+    current_env = story_state.get("environment", {}).get("location_name", "unknown")
+
     if is_opening:
         prompt = f"""You are a creative and immersive story writer.
 
-Write an engaging OPENING SCENE for an interactive story with this premise:
+Write a SHORT, punchy OPENING SCENE for an interactive story with this premise:
 "{trigger}"
 
-Write 3-4 vivid paragraphs that set the atmosphere, introduce the protagonist, and hook the reader.
-Then offer the player EXACTLY 2 meaningful choices.
+IMPORTANT RULES:
+- Write ONLY 1-2 short paragraphs (4-6 sentences MAX). Be vivid but concise.
+- Set the scene, introduce the protagonist, and hook the reader quickly.
+- Clearly establish WHERE the scene takes place (the location/setting).
+- Then offer EXACTLY 2 meaningful choices.
 
 Use this EXACT format:
+LOCATION: [one-line location name, e.g. "Starlight Park at sunset" or "A cozy downtown café"]
 SCENE:
-[scene text here]
+[short scene text here — 1-2 paragraphs, 4-6 sentences max]
 
 OPTION 1: [first choice - one clear sentence]
 OPTION 2: [second choice - one clear sentence]"""
@@ -56,19 +69,24 @@ OPTION 2: [second choice - one clear sentence]"""
         prompt = f"""You are a creative and immersive story writer continuing an interactive story.
 
 Original premise: "{story_state['context']}"
+Current location: "{current_env}"
 
 Recent story decisions:
 {recent_history}
 
 The player just chose: "{trigger}"
 
-Continue the story with 3-4 vivid paragraphs that naturally follow this choice.
-Make consequences feel real and meaningful. Maintain narrative tension.
-Offer EXACTLY 2 new choices at the end.
+IMPORTANT RULES:
+- Write ONLY 1-2 short paragraphs (4-6 sentences MAX). Be vivid but concise.
+- Make consequences of the choice feel real. Maintain tension.
+- If the choice naturally leads to a NEW location, state the new location.
+  If the characters STAY in the same place, keep the same location.
+- Then offer EXACTLY 2 new choices.
 
 Use this EXACT format:
+LOCATION: [current location — only change if the story moved somewhere new]
 SCENE:
-[scene text here]
+[short scene text here — 1-2 paragraphs, 4-6 sentences max]
 
 OPTION 1: [first choice - one clear sentence]
 OPTION 2: [second choice - one clear sentence]"""
@@ -76,10 +94,20 @@ OPTION 2: [second choice - one clear sentence]"""
     response = llm.invoke([HumanMessage(content=prompt)])
     text = response.content
 
-    # Parse the structured response
+    # --- Parse response ---
     scene_text = ""
-    options = ["Push forward boldly", "Proceed with caution"]  # safe fallback
+    options = ["Push forward boldly", "Proceed with caution"]  # fallback
+    new_location = None
 
+    # Extract LOCATION
+    if "LOCATION:" in text:
+        loc_line = text.split("LOCATION:", 1)[1]
+        if "SCENE:" in loc_line:
+            new_location = loc_line.split("SCENE:", 1)[0].strip()
+        else:
+            new_location = loc_line.split("\n", 1)[0].strip()
+
+    # Extract SCENE + OPTIONS
     if "SCENE:" in text:
         after_scene = text.split("SCENE:", 1)[1]
         if "OPTION 1:" in after_scene:
@@ -93,4 +121,95 @@ OPTION 2: [second choice - one clear sentence]"""
     else:
         scene_text = text.strip()
 
+    # --- Update environment if location changed ---
+    if new_location:
+        _maybe_update_environment(llm, story_state, new_location)
+
     return scene_text, options
+
+
+def _maybe_update_environment(
+    llm: ChatOpenAI,
+    story_state: dict,
+    new_location: str,
+):
+    """
+    Compare new location to current environment.
+    Only regenerate the 3D environment prompt if the location actually changed.
+
+    Args:
+        llm: Language model instance
+        story_state: Global story state dictionary
+        new_location: The location string extracted from the latest scene
+    """
+    current_env = story_state.get("environment", {})
+    old_location = current_env.get("location_name", "")
+
+    # Quick similarity check — if names are basically the same, skip
+    if old_location and _locations_are_same(old_location, new_location):
+        return
+
+    # Location changed → generate new 3D environment prompt
+    env_prompt = generate_environment_prompt(llm, story_state, new_location)
+
+    story_state["environment"] = {
+        "location_name": new_location,
+        "environment_prompt": env_prompt,
+        "since_scene": story_state["scene_number"],
+    }
+
+    print(f"\n🌍 Environment changed → {new_location}")
+    print(f"   3D Prompt: {env_prompt[:120]}...\n")
+
+
+def _locations_are_same(loc_a: str, loc_b: str) -> bool:
+    """
+    Simple heuristic to check if two location strings refer to the same place.
+    Compares lowercased, stripped versions and checks for high word overlap.
+    """
+    a_words = set(loc_a.lower().strip().split())
+    b_words = set(loc_b.lower().strip().split())
+    if not a_words or not b_words:
+        return False
+    overlap = len(a_words & b_words)
+    smaller = min(len(a_words), len(b_words))
+    return (overlap / smaller) >= 0.6
+
+
+def generate_environment_prompt(
+    llm: ChatOpenAI,
+    story_state: dict,
+    location_name: str,
+) -> str:
+    """
+    Generate a detailed 3D environment/scene description prompt
+    suitable for feeding into a 3D environment generation tool.
+
+    Args:
+        llm: Language model instance
+        story_state: Global story state dictionary
+        location_name: Human-readable location name
+
+    Returns:
+        str: A rich, structured 3D environment prompt
+    """
+    prompt = f"""You are a 3D environment art director. Given a story location, produce a SINGLE detailed prompt
+that a 3D scene generation tool can use to build the environment.
+
+Story premise: "{story_state.get('context', '')}"
+Location: "{location_name}"
+Current scene text: "{story_state.get('current_scene', '')[:300]}"
+
+Generate a prompt that includes:
+- Setting & architecture (what structures/terrain are present)
+- Lighting & time of day (golden hour, neon night, overcast, etc.)
+- Atmosphere & mood (fog, rain, warmth, tension)
+- Key props & details (furniture, vehicles, plants, signs)
+- Color palette (dominant colors)
+- Camera perspective suggestion (eye-level, overhead, cinematic wide)
+
+Output ONLY the prompt text — no labels, no bullet points, just one flowing descriptive paragraph (3-5 sentences).
+"""
+
+    response = llm.invoke([HumanMessage(content=prompt)])
+    return response.content.strip()

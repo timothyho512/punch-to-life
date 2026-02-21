@@ -23,6 +23,11 @@ def start_story(story_context: str) -> str:
     story_state["scene_number"] = 1
     story_state["active"] = True
     story_state["history"] = []
+    story_state["environment"] = {
+        "location_name": "",
+        "environment_prompt": "",
+        "since_scene": 0,
+    }
     return f"Story initialized with context: '{story_context}'. Scene 1 will be generated."
 
 
@@ -49,7 +54,7 @@ def choose_option(choice: str) -> str:
 @tool
 def get_story_status(query: str) -> str:
     """
-    Returns a summary of the current story progress.
+    Returns a summary of the current story progress including environment info.
     Input: any string (ignored).
     """
     if not story_state["active"]:
@@ -59,9 +64,13 @@ def get_story_status(query: str) -> str:
         [f"  Scene {i+1} → Chose: {opt}" for i, (_, opt) in enumerate(story_state["history"])]
     ) or "  (no choices made yet)"
 
+    env = story_state.get("environment", {})
+    env_info = f"Current environment: {env.get('location_name', 'unknown')} (since scene {env.get('since_scene', '?')})"
+
     return (
         f"Active story: '{story_state['context']}'\n"
         f"Current scene: #{story_state['scene_number']}\n"
+        f"{env_info}\n"
         f"Decision history:\n{history_lines}\n"
         f"Current options: {story_state['options']}"
     )
