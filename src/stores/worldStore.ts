@@ -7,6 +7,7 @@ interface WorldState {
   steps: WorkflowStep[];
   logs: LogEntry[];
   worldPackage: WorldPackage | null;
+  skyboxUrl: string | null;
   storyFeed: NarrativeSegment[];
   choices: StoryChoice[];
   isPaused: boolean;
@@ -18,6 +19,7 @@ interface WorldState {
   setSteps: (steps: WorkflowStep[]) => void;
   addLogs: (logs: LogEntry[]) => void;
   setWorldPackage: (pkg: WorldPackage) => void;
+  setSkyboxUrl: (url: string) => void;
   appendNarrative: (segments: NarrativeSegment[]) => void;
   setChoices: (choices: StoryChoice[]) => void;
   setIsPaused: (paused: boolean) => void;
@@ -32,6 +34,7 @@ const initialState = {
   steps: [],
   logs: [],
   worldPackage: null,
+  skyboxUrl: null,
   storyFeed: [],
   choices: [],
   isPaused: false,
@@ -46,6 +49,7 @@ export const useWorldStore = create<WorldState>((set) => ({
   setSteps: (steps) => set({ steps }),
   addLogs: (logs) => set((s) => ({ logs: [...s.logs, ...logs.filter(l => !s.logs.some(e => e.ts === l.ts && e.msg === l.msg))] })),
   setWorldPackage: (pkg) => set({ worldPackage: pkg }),
+  setSkyboxUrl: (url) => set({ skyboxUrl: url }),
   appendNarrative: (segments) => set((s) => ({ storyFeed: [...s.storyFeed, ...segments] })),
   setChoices: (choices) => set({ choices }),
   setIsPaused: (isPaused) => set({ isPaused }),

@@ -77,3 +77,32 @@ export interface ChoiceResponse {
 }
 
 export type WorldStage = "generating" | "live";
+
+// Prompt refinement flow
+export interface RefinementNeeded {
+  state: "needs_refinement";
+  feedback: string;
+  attempt: number;
+}
+
+export interface SceneReady {
+  state: "ready";
+  worldId: string;
+  initialStory: {
+    narrative: string;
+    choices: StoryChoice[];
+  };
+  environment?: {
+    location_name: string;
+    environment_prompt: string;
+    since_scene: number;
+  };
+  skyboxUrl?: string;
+}
+
+export interface PromptFailed {
+  state: "failed";
+  error: string;
+}
+
+export type StartResponse = RefinementNeeded | SceneReady | PromptFailed;

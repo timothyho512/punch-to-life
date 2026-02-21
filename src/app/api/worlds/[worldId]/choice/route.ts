@@ -9,18 +9,21 @@ const PYTHON_BACKEND =
   process.env.PYTHON_BACKEND_URL || "http://localhost:8000";
 
 interface ChoiceRequest {
-  choiceId: string;
-  choiceIndex: number; // 0 or 1 for the two options
+  choiceId?: string;
+  choiceIndex?: number;
 }
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { worldId: string } },
+  { params }: { params: Promise<{ worldId: string }> },
 ): Promise<NextResponse> {
   try {
-    const { worldId } = params;
+    await params;
     const body = (await request.json()) as ChoiceRequest;
-    const { choiceIndex } = body;
+
+    // Derive index from choiceId ("choice-0" → 0) or use choiceIndex directly
+    const choiceIndex =
+      body.choiceIndex ?? parseInt(body.choiceId?.split("-").pop() || "0", 10);
 
     if (choiceIndex !== 0 && choiceIndex !== 1) {
       return NextResponse.json(

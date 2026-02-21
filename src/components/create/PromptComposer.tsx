@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Send, Loader2 } from "lucide-react";
+import { Send, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -12,129 +12,141 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { createWorld, getWorldStatus, getWorldPackage } from "@/lib/api";
+import { startStory, refinePrompt } from "@/lib/api";
 import { useWorldStore } from "@/stores/worldStore";
+import type { StartResponse } from "@/lib/types";
+
+interface ChatMessage {
+  role: "user" | "agent";
+  text: string;
+}
 
 export function PromptComposer() {
-  const [prompt, setPrompt] = useState("");
+  const [input, setInput] = useState("");
   const [genre, setGenre] = useState("fantasy");
   const [visualStyle, setVisualStyle] = useState("realistic");
   const [worldSize, setWorldSize] = useState("room");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
-  const [loadingMsg, setLoadingMsg] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [hasSubmittedOnce, setHasSubmittedOnce] = useState(false);
+
   const router = useRouter();
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const feedEndRef = useRef<HTMLDivElement>(null);
 
   const {
     setWorldId,
     setStage,
-    setSteps,
-    addLogs,
     setWorldPackage,
+    setSkyboxUrl,
     appendNarrative,
     setChoices,
     reset,
   } = useWorldStore();
 
-  const isValid = prompt.trim().length >= 10;
-
+  // Auto-scroll chat feed
   useEffect(() => {
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
-  }, []);
+    feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
 
-  const handleSubmit = async () => {
-    if (!isValid) return;
-    setLoading(true);
-    setLoadingMsg("Creating story…");
-    reset();
-
-    try {
-      const worldId = await createWorld({
-        prompt,
-        genre,
-        visualStyle,
-        worldSize,
-        images: [],
-      });
-      setWorldId(worldId);
-      setStage("generating");
-      setLoadingMsg("Generating your story…");
-
-      // Poll until ready
-      pollRef.current = setInterval(async () => {
-        try {
-          const status = await getWorldStatus(worldId);
-          setSteps(status.steps);
-          addLogs(status.logs);
-
-          // Update loading message based on current step
-          const running = status.steps.find((s) => s.status === "running");
-          if (running) setLoadingMsg(running.label + "…");
-
-          if (status.state === "ready") {
-            if (pollRef.current) clearInterval(pollRef.current);
-            const pkg = await getWorldPackage(worldId);
-            setWorldPackage(pkg);
-            appendNarrative([
-              { type: "narration", text: pkg.initialStory.narrative },
-            ]);
-            setChoices(pkg.initialStory.choices);
-            setStage("live");
-            router.push(`/world/${worldId}`);
-          }
-          if (status.state === "failed") {
-            if (pollRef.current) clearInterval(pollRef.current);
-            setLoading(false);
-            setLoadingMsg("Generation failed. Please try again.");
-          }
-        } catch {
-          // keep polling
-        }
-      }, 2000);
-    } catch {
+  const handleResponse = (response: StartResponse) => {
+    if (response.state === "needs_refinement") {
+      setMessages((prev) => [
+        ...prev,
+        { role: "agent", text: response.feedback },
+      ]);
       setLoading(false);
-      setLoadingMsg("");
+    } else if (response.state === "ready") {
+      setMessages((prev) => [
+        ...prev,
+        { role: "agent", text: "Your story is ready! Loading scene..." },
+      ]);
+
+      const worldId = response.worldId;
+      setWorldId(worldId);
+      setStage("live");
+      appendNarrative([
+        { type: "narration", text: response.initialStory.narrative },
+      ]);
+      setChoices(response.initialStory.choices);
+      if (response.skyboxUrl) {
+        setSkyboxUrl(response.skyboxUrl);
+      }
+
+      router.push(`/world/${worldId}`);
+    } else if (response.state === "failed") {
+      setError(response.error);
+      setLoading(false);
     }
   };
 
+  const handleSubmit = async () => {
+    const text = input.trim();
+    if (!text || loading) return;
+
+    setError(null);
+    setMessages((prev) => [...prev, { role: "user", text }]);
+    setInput("");
+    setLoading(true);
+
+    try {
+      let response: StartResponse;
+
+      if (!hasSubmittedOnce) {
+        // First submit — call startStory with full payload
+        reset();
+        setHasSubmittedOnce(true);
+        response = await startStory({
+          prompt: text,
+          genre,
+          visualStyle,
+          worldSize,
+          images: [],
+        });
+      } else {
+        // Refinement round — send additional context
+        response = await refinePrompt(text);
+      }
+
+      handleResponse(response);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to connect. Is the Python backend running?",
+      );
+      setLoading(false);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit();
+    }
+  };
+
+  const isValid = hasSubmittedOnce || input.trim().length >= 10;
+
   return (
-    <>
-      {loading && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm">
-          <Loader2 className="h-10 w-10 animate-spin text-primary" />
-        </div>
-      )}
-      <div className="flex flex-col gap-6">
-        <div>
-          <h1 className="text-2xl font-display font-bold mb-1">
-            Create a story
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Describe the story you want to bring to life
-          </p>
-        </div>
+    <div className="flex flex-col gap-6">
+      <div>
+        <h1 className="text-2xl font-display font-bold mb-1">
+          Create a story
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Describe the story you want to bring to life
+        </p>
+      </div>
 
-        <Textarea
-          placeholder="A dimly lit fantasy tavern with a roaring fireplace, mysterious patrons, and a secret door behind the bar..."
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          className="min-h-[140px] glass resize-none text-base"
-          disabled={loading}
-        />
-        {prompt.length > 0 && prompt.length < 10 && (
-          <p className="text-xs text-destructive">
-            Prompt must be at least 10 characters
-          </p>
-        )}
-
+      {/* Genre / Style / Size — only shown before first submit */}
+      {!hasSubmittedOnce && (
         <div className="grid grid-cols-3 gap-3">
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
               Genre
             </label>
-            <Select value={genre} onValueChange={setGenre} disabled={loading}>
+            <Select value={genre} onValueChange={setGenre}>
               <SelectTrigger className="glass">
                 <SelectValue />
               </SelectTrigger>
@@ -150,11 +162,7 @@ export function PromptComposer() {
             <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
               Visual style
             </label>
-            <Select
-              value={visualStyle}
-              onValueChange={setVisualStyle}
-              disabled={loading}
-            >
+            <Select value={visualStyle} onValueChange={setVisualStyle}>
               <SelectTrigger className="glass">
                 <SelectValue />
               </SelectTrigger>
@@ -169,11 +177,7 @@ export function PromptComposer() {
             <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
               World size
             </label>
-            <Select
-              value={worldSize}
-              onValueChange={setWorldSize}
-              disabled={loading}
-            >
+            <Select value={worldSize} onValueChange={setWorldSize}>
               <SelectTrigger className="glass">
                 <SelectValue />
               </SelectTrigger>
@@ -185,17 +189,81 @@ export function PromptComposer() {
             </Select>
           </div>
         </div>
+      )}
 
+      {/* Chat feed */}
+      {messages.length > 0 && (
+        <div className="flex flex-col gap-3 max-h-[400px] overflow-y-auto rounded-lg border border-border/50 p-4">
+          {messages.map((msg, i) => (
+            <div
+              key={i}
+              className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+            >
+              <div
+                className={`max-w-[80%] rounded-lg px-4 py-2.5 text-sm ${
+                  msg.role === "user"
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-foreground"
+                }`}
+              >
+                {msg.role === "agent" && (
+                  <Sparkles className="inline-block h-3.5 w-3.5 mr-1.5 -mt-0.5 opacity-70" />
+                )}
+                {msg.text}
+              </div>
+            </div>
+          ))}
+          {loading && (
+            <div className="flex justify-start">
+              <div className="bg-muted rounded-lg px-4 py-2.5 text-sm flex items-center gap-2 text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Thinking...
+              </div>
+            </div>
+          )}
+          <div ref={feedEndRef} />
+        </div>
+      )}
+
+      {/* Error banner */}
+      {error && (
+        <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
+          {error}
+        </div>
+      )}
+
+      {/* Input area */}
+      <div className="flex gap-2">
+        <Textarea
+          placeholder={
+            hasSubmittedOnce
+              ? "Add more detail about your story..."
+              : "A dimly lit fantasy tavern with a roaring fireplace, mysterious patrons, and a secret door behind the bar..."
+          }
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          className="min-h-[80px] glass resize-none text-base flex-1"
+          disabled={loading}
+        />
         <Button
-          size="lg"
-          disabled={!isValid || loading}
+          size="icon"
+          disabled={!isValid || loading || !input.trim()}
           onClick={handleSubmit}
-          className="glow-primary"
+          className="glow-primary h-auto min-w-[48px]"
         >
-          <Send className="mr-2 h-4 w-4" />
-          Generate story
+          {loading ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Send className="h-4 w-4" />
+          )}
         </Button>
       </div>
-    </>
+      {!hasSubmittedOnce && input.length > 0 && input.length < 10 && (
+        <p className="text-xs text-destructive -mt-4">
+          Prompt must be at least 10 characters
+        </p>
+      )}
+    </div>
   );
 }

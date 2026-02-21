@@ -18,7 +18,7 @@ load_dotenv()  # Load environment variables from .env file
 
 # Gemini embeddings
 _embeddings = GoogleGenerativeAIEmbeddings(
-    model="models/embedding-001",
+    model="models/gemini-embedding-001",
     google_api_key=os.environ.get("GEMINI_API_KEY", ""),
 )
 

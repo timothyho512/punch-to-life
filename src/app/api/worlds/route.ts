@@ -1,11 +1,9 @@
 /**
- * Bridge between Next.js frontend and Python backend (server.py)
+ * POST /api/worlds - Start a new story with prompt refinement
  *
- * POST /api/worlds - Create a new world/story with a prompt
- * This endpoint:
- * 1. Receives prompt from frontend
- * 2. Calls Python backend at http://localhost:8000/start
- * 3. Returns world ID and initial story
+ * Calls Python /start which either:
+ *   - Returns feedback asking for more detail (needs_refinement)
+ *   - Returns a generated scene (ready)
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -13,48 +11,19 @@ import { NextRequest, NextResponse } from "next/server";
 const PYTHON_BACKEND =
   process.env.PYTHON_BACKEND_URL || "http://localhost:8000";
 
-interface CreateWorldRequest {
-  prompt: string;
-  genre?: string;
-  visualStyle?: string;
-  worldSize?: string;
-  images?: string[];
-}
-
-interface WorldResponse {
-  worldId: string;
-  state: "running" | "ready" | "failed";
-  initialStory?: {
-    narrative: string;
-    choices: Array<{ id: string; text: string }>;
-  };
-  environment?: {
-    location_name: string;
-    environment_prompt: string;
-    since_scene: number;
-  };
-  error?: string;
-}
-
-export async function POST(
-  request: NextRequest,
-): Promise<NextResponse<WorldResponse>> {
+export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
-    const body = (await request.json()) as CreateWorldRequest;
+    const body = await request.json();
     const { prompt } = body;
 
     if (!prompt || prompt.trim().length < 10) {
       return NextResponse.json(
-        {
-          worldId: "",
-          state: "failed",
-          error: "Prompt must be at least 10 characters",
-        },
+        { state: "failed", error: "Prompt must be at least 10 characters" },
         { status: 400 },
       );
     }
 
-    // First, initialize the Python backend if needed
+    // Initialize the Python backend if needed
     try {
       await fetch(`${PYTHON_BACKEND}/init`, {
         method: "POST",
@@ -68,7 +37,7 @@ export async function POST(
       console.log("Init call (may already be initialized):", e);
     }
 
-    // Call Python backend to start story
+    // Call Python /start
     const startResponse = await fetch(`${PYTHON_BACKEND}/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -79,37 +48,42 @@ export async function POST(
       throw new Error(`Python backend error: ${startResponse.statusText}`);
     }
 
-    const storyData = await startResponse.json();
+    const data = await startResponse.json();
 
-    // Generate a unique world ID
+    // Backend wants more detail
+    if (data.status === "needs_refinement") {
+      return NextResponse.json({
+        state: "needs_refinement",
+        feedback: data.feedback,
+        attempt: data.attempt,
+      });
+    }
+
+    // Scene is ready
     const worldId = `world-${Date.now()}`;
-
-    // Transform Python backend response to frontend format
-    const response: WorldResponse = {
+    return NextResponse.json({
       worldId,
       state: "ready",
       initialStory: {
-        narrative: storyData.scene_text || "Your story begins...",
-        choices: (storyData.options || []).map(
+        narrative: data.scene_text || "Your story begins...",
+        choices: (data.options || []).map(
           (option: string, idx: number) => ({
             id: `choice-${idx}`,
             text: option,
           }),
         ),
       },
-      environment: storyData.environment || {
+      environment: data.environment || {
         location_name: "Story World",
         environment_prompt: prompt,
         since_scene: 0,
       },
-    };
-
-    return NextResponse.json(response);
+      skyboxUrl: data.skybox_url || "",
+    });
   } catch (error) {
     console.error("Error creating world:", error);
     return NextResponse.json(
       {
-        worldId: "",
         state: "failed",
         error: `Server error: ${error instanceof Error ? error.message : "Unknown error"}`,
       },

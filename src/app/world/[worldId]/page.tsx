@@ -21,23 +21,14 @@ export default function WorldPage() {
 
   const {
     stage,
-    steps,
-    logs,
     worldPackage,
+    skyboxUrl,
     storyFeed,
     choices,
     isPaused,
-    connectionStatus,
-    lastResponseTime,
-    setWorldId,
-    setStage,
-    setSteps,
-    addLogs,
-    setWorldPackage,
+    setSkyboxUrl,
     appendNarrative,
     setChoices,
-    setIsPaused,
-    setConnectionStatus,
     setLastResponseTime,
     reset,
   } = useWorldStore();
@@ -49,7 +40,26 @@ export default function WorldPage() {
     }
   }, [worldPackage, stage, router]);
 
-  // No more polling here — it's handled by PromptComposer before navigating
+  // Poll for skybox URL in background
+  useEffect(() => {
+    if (skyboxUrl) return; // already have one
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch("/api/skybox");
+        const data = await res.json();
+        if (data.status === "ready" && data.url) {
+          setSkyboxUrl(data.url);
+          clearInterval(interval);
+        } else if (data.status === "failed" || data.status === "idle") {
+          // stop polling if failed or nothing is generating
+          if (data.status === "failed") clearInterval(interval);
+        }
+      } catch {
+        // keep polling
+      }
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [skyboxUrl, setSkyboxUrl]);
 
   const handleChoice = useCallback(
     async (choiceId: string) => {
@@ -73,7 +83,7 @@ export default function WorldPage() {
     router.push("/");
   };
 
-  if (!worldPackage) {
+  if (stage !== "live" && !worldPackage) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center space-y-4">
@@ -107,8 +117,23 @@ export default function WorldPage() {
           <SparkViewer
             ref={sparkRef}
             isPaused={isPaused}
-            imageUrl={worldPackage?.skybox?.equirectUrl}
+            imageUrl={skyboxUrl || worldPackage?.skybox?.equirectUrl}
           />
+          {/* Narrative text overlay */}
+          {storyFeed.length > 0 && (
+            <div className="absolute top-16 left-1/2 -translate-x-1/2 z-10 w-[min(700px,90%)] max-h-[40%] overflow-y-auto">
+              <div className="glass rounded-lg px-5 py-4 text-sm leading-relaxed space-y-2">
+                {storyFeed.map((segment, i) => (
+                  <p key={i} className={segment.type === "dialogue" ? "italic" : ""}>
+                    {segment.speaker && (
+                      <span className="font-semibold">{segment.speaker}: </span>
+                    )}
+                    {segment.text}
+                  </p>
+                ))}
+              </div>
+            </div>
+          )}
           {/* Two choices overlaid at the bottom */}
           {choices.length > 0 && (
             <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-10 grid grid-cols-2 gap-3 w-[min(600px,90%)]">
@@ -123,6 +148,14 @@ export default function WorldPage() {
                   {choice.text}
                 </Button>
               ))}
+            </div>
+          )}
+          {/* End story when no choices remain */}
+          {choices.length === 0 && storyFeed.length > 0 && (
+            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-10">
+              <Button onClick={handleEndStory} className="glow-primary">
+                End Story
+              </Button>
             </div>
           )}
         </div>
