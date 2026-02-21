@@ -2,13 +2,20 @@
 Interactive Story Generator - Main Entry Point
 ===============================================
 An AI-powered interactive story where you choose your path.
-Uses LangGraph ReAct agent with OpenAI GPT.
+Uses LangGraph ReAct agent with OpenAI GPT + RAG memory.
 
 Main orchestrator with all helper functions and game loop.
 """
 
 from generate_scene import get_initial_premise, generate_scene
 from storytelling import story_state, initialize_agent, register_story_premise
+
+# RAG memory — optional, gracefully degrades if Gemini key missing
+try:
+    from rag_memory import store_choice, retrieve_relevant
+    RAG_AVAILABLE = True
+except Exception:
+    RAG_AVAILABLE = False
 
 
 # ─────────────────────────────────────────────
@@ -19,18 +26,13 @@ def print_banner():
     """Print the game banner."""
     print("\n" + "═" * 62)
     print("   📖  INTERACTIVE STORY GENERATOR  📖")
-    print("   Powered by LangGraph ReAct + OpenAI")
+    print("   Powered by LangGraph ReAct + OpenAI + RAG Memory")
     print("═" * 62 + "\n")
 
 
 def display_scene(scene_text: str, options: list[str], scene_num: int):
     """
     Display a story scene with options and current environment.
-    
-    Args:
-        scene_text: The scene narrative
-        options: List of two choice options
-        scene_num: Current scene number
     """
     env = story_state.get("environment", {})
     location = env.get("location_name", "")
@@ -52,7 +54,7 @@ def display_scene(scene_text: str, options: list[str], scene_num: int):
             line = (line + " " + word).strip()
     if line:
         print("  " + line)
-    
+
     print(f"\n{'─' * 62}")
     print("  What do you do?\n")
     print(f"  [1] {options[0]}")
@@ -61,25 +63,14 @@ def display_scene(scene_text: str, options: list[str], scene_num: int):
 
 
 def get_user_choice() -> str:
-    """
-    Prompt user for their choice or command.
-    
-    Returns:
-        str: User input (1, 2, status, env, or quit)
-    """
+    """Prompt user for their choice or command."""
     return input("👉 Your choice (1 or 2) | 'status' | 'env' | 'quit': ").strip().lower()
 
 
 def handle_choice_loop(run_agent, llm) -> bool:
     """
     Main game loop for story interactions.
-    
-    Args:
-        run_agent: Agent executor function
-        llm: Language model instance
-        
-    Returns:
-        bool: True to continue, False to quit
+    Stores each choice in RAG and retrieves relevant past choices for context.
     """
     while True:
         print()
@@ -114,12 +105,29 @@ def handle_choice_loop(run_agent, llm) -> bool:
         # Get selected option
         chosen = story_state["options"][int(user_input) - 1]
 
+        # Store choice in RAG memory
+        if RAG_AVAILABLE:
+            try:
+                store_choice(chosen, story_state["scene_number"])
+            except Exception as e:
+                print(f"  ⚠️  RAG store skipped: {e}")
+
+        # Retrieve relevant past choices for richer context
+        rag_context = []
+        if RAG_AVAILABLE:
+            try:
+                rag_context = retrieve_relevant(chosen, k=3)
+            except Exception:
+                pass
+
         # Register choice with agent
         run_agent(user_input)
 
-        # Generate next scene
+        # Generate next scene with RAG context
         print(f"\n⏳ You chose: {chosen}\n   Continuing the story...\n")
-        scene_text, options = generate_scene(llm, story_state, is_opening=False, trigger=chosen)
+        scene_text, options = generate_scene(
+            llm, story_state, is_opening=False, trigger=chosen, rag_context=rag_context
+        )
         story_state["current_scene"] = scene_text
         story_state["options"] = options
         display_scene(scene_text, options, story_state["scene_number"])
@@ -144,6 +152,10 @@ def main():
     if not api_key:
         print("❌ API key is required.")
         return
+
+    if not RAG_AVAILABLE:
+        print("⚠️  RAG memory unavailable (missing GEMINI_API_KEY or chromadb).")
+        print("   Story will work fine without it — just no long-term memory.\n")
 
     print("\n✅ Initializing story agent...\n")
 

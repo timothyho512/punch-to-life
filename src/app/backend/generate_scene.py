@@ -26,21 +26,33 @@ def generate_scene(
     story_state: dict,
     is_opening: bool,
     trigger: str,
+    rag_context: list[str] | None = None,
 ) -> tuple[str, list[str]]:
     """
     Generate a SHORT story scene + 2 options using the LLM.
     Scenes are kept to 1-2 concise paragraphs for readability.
+    Optionally enriched with RAG-retrieved past choices for continuity.
 
     Args:
         llm: Language model instance
         story_state: Global story state dictionary
         is_opening: Whether this is the opening scene
         trigger: Story premise (opening) or user choice (continuation)
+        rag_context: Optional list of relevant past choices from RAG memory
 
     Returns:
         tuple: (scene_text, [option1, option2])
     """
     current_env = story_state.get("environment", {}).get("location_name", "unknown")
+
+    # Build RAG context block if available
+    rag_block = ""
+    if rag_context:
+        rag_lines = "\n".join(f"- {c}" for c in rag_context)
+        rag_block = f"""
+Relevant past choices (use these to maintain narrative consistency — reference or callback to them naturally if fitting):
+{rag_lines}
+"""
 
     if is_opening:
         prompt = f"""You are a creative and immersive story writer.
@@ -73,7 +85,7 @@ Current location: "{current_env}"
 
 Recent story decisions:
 {recent_history}
-
+{rag_block}
 The player just chose: "{trigger}"
 
 IMPORTANT RULES:
@@ -81,6 +93,7 @@ IMPORTANT RULES:
 - Make consequences of the choice feel real. Maintain tension.
 - If the choice naturally leads to a NEW location, state the new location.
   If the characters STAY in the same place, keep the same location.
+- Weave in subtle references to past choices when they naturally fit — this makes the story feel connected.
 - Then offer EXACTLY 2 new choices.
 
 Use this EXACT format:
@@ -136,20 +149,13 @@ def _maybe_update_environment(
     """
     Compare new location to current environment.
     Only regenerate the 3D environment prompt if the location actually changed.
-
-    Args:
-        llm: Language model instance
-        story_state: Global story state dictionary
-        new_location: The location string extracted from the latest scene
     """
     current_env = story_state.get("environment", {})
     old_location = current_env.get("location_name", "")
 
-    # Quick similarity check — if names are basically the same, skip
     if old_location and _locations_are_same(old_location, new_location):
         return
 
-    # Location changed → generate new 3D environment prompt
     env_prompt = generate_environment_prompt(llm, story_state, new_location)
 
     story_state["environment"] = {
@@ -184,14 +190,6 @@ def generate_environment_prompt(
     """
     Generate a detailed 3D environment/scene description prompt
     suitable for feeding into a 3D environment generation tool.
-
-    Args:
-        llm: Language model instance
-        story_state: Global story state dictionary
-        location_name: Human-readable location name
-
-    Returns:
-        str: A rich, structured 3D environment prompt
     """
     prompt = f"""You are a 3D environment art director. Given a story location, produce a SINGLE detailed prompt
 that a 3D scene generation tool can use to build the environment.
