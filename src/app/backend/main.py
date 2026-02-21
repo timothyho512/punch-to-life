@@ -1,0 +1,157 @@
+"""
+Interactive Story Generator - Main Entry Point
+===============================================
+An AI-powered interactive story where you choose your path.
+Uses LangGraph ReAct agent with OpenAI GPT.
+
+Main orchestrator with all helper functions and game loop.
+"""
+
+from generate_scene import get_initial_premise, generate_scene
+from storytelling import story_state, initialize_agent, register_story_premise
+
+
+# ─────────────────────────────────────────────
+# Display helpers
+# ─────────────────────────────────────────────
+
+def print_banner():
+    """Print the game banner."""
+    print("\n" + "═" * 62)
+    print("   📖  INTERACTIVE STORY GENERATOR  📖")
+    print("   Powered by LangGraph ReAct + OpenAI")
+    print("═" * 62 + "\n")
+
+
+def display_scene(scene_text: str, options: list[str], scene_num: int):
+    """
+    Display a story scene with options.
+    
+    Args:
+        scene_text: The scene narrative
+        options: List of two choice options
+        scene_num: Current scene number
+    """
+    print(f"\n{'─' * 62}")
+    print(f"  ✦ SCENE {scene_num}")
+    print(f"{'─' * 62}\n")
+    
+    # Word-wrap at ~60 chars for readability
+    words = scene_text.split()
+    line = ""
+    for word in words:
+        if len(line) + len(word) + 1 > 60:
+            print("  " + line)
+            line = word
+        else:
+            line = (line + " " + word).strip()
+    if line:
+        print("  " + line)
+    
+    print(f"\n{'─' * 62}")
+    print("  What do you do?\n")
+    print(f"  [1] {options[0]}")
+    print(f"  [2] {options[1]}")
+    print(f"{'─' * 62}")
+
+
+def get_user_choice() -> str:
+    """
+    Prompt user for their choice or command.
+    
+    Returns:
+        str: User input (1, 2, status, or quit)
+    """
+    return input("👉 Your choice (1 or 2) | 'status' | 'quit': ").strip().lower()
+
+
+def handle_choice_loop(run_agent, llm) -> bool:
+    """
+    Main game loop for story interactions.
+    
+    Args:
+        run_agent: Agent executor function
+        llm: Language model instance
+        
+    Returns:
+        bool: True to continue, False to quit
+    """
+    while True:
+        print()
+        user_input = get_user_choice()
+
+        # Handle quit
+        if user_input in ("quit", "exit", "q"):
+            print("\n📚 The story fades to black... Thanks for playing!\n")
+            return False
+
+        # Handle status request
+        if user_input == "status":
+            print("\n" + run_agent("show story status") + "\n")
+            continue
+
+        # Validate choice
+        if user_input not in ("1", "2"):
+            print("⚠️  Please enter 1 or 2.")
+            continue
+
+        # Get selected option
+        chosen = story_state["options"][int(user_input) - 1]
+
+        # Register choice with agent
+        run_agent(user_input)
+
+        # Generate next scene
+        print(f"\n⏳ You chose: {chosen}\n   Continuing the story...\n")
+        scene_text, options = generate_scene(llm, story_state, is_opening=False, trigger=chosen)
+        story_state["current_scene"] = scene_text
+        story_state["options"] = options
+        display_scene(scene_text, options, story_state["scene_number"])
+
+        # Check for milestone
+        if story_state["scene_number"] >= 10:
+            print("\n🎭 You've reached Scene 10 — a natural story milestone!")
+            cont = input("   Keep going? (yes/no): ").strip().lower()
+            if cont not in ("yes", "y"):
+                print("\n📚 The saga concludes. Well played!\n")
+                return False
+
+    return True
+
+
+def main():
+    """Main entry point for the interactive story generator."""
+    print_banner()
+
+    # Get API key
+    api_key = input("🔑 Enter your OpenAI API key: ").strip()
+    if not api_key:
+        print("❌ API key is required.")
+        return
+
+    print("\n✅ Initializing story agent...\n")
+
+    # Initialize agent
+    llm, run_agent = initialize_agent(api_key)
+
+    # Get story premise from user
+    premise = get_initial_premise()
+    if not premise:
+        print("❌ Please provide a story premise.")
+        return
+
+    # Register premise with agent
+    register_story_premise(run_agent, premise)
+
+    # Generate and display opening scene
+    scene_text, options = generate_scene(llm, story_state, is_opening=True, trigger=premise)
+    story_state["current_scene"] = scene_text
+    story_state["options"] = options
+    display_scene(scene_text, options, story_state["scene_number"])
+
+    # Run main story loop
+    handle_choice_loop(run_agent, llm)
+
+
+if __name__ == "__main__":
+    main()
