@@ -9,6 +9,8 @@ Main orchestrator with all helper functions and game loop.
 
 from generate_scene import get_initial_premise, generate_scene
 from storytelling import story_state, initialize_agent, register_story_premise
+from dotenv import load_dotenv
+load_dotenv()
 
 # RAG memory — optional, gracefully degrades if Gemini key missing
 try:

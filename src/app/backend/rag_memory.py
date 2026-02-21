@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from dotenv import load_dotenv
 
 import chromadb
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
@@ -12,6 +13,8 @@ CHROMA_PATH = str(Path(__file__).parent / "chroma_db")
 # Initialize ChromaDB
 _client = chromadb.PersistentClient(path=CHROMA_PATH)
 _collection = _client.get_or_create_collection(name="user_choices")
+
+load_dotenv()  # Load environment variables from .env file
 
 # Gemini embeddings
 _embeddings = GoogleGenerativeAIEmbeddings(

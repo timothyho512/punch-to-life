@@ -1,0 +1,166 @@
+// Quick Start: Simple Connection Diagram
+//
+// ┌──────────────────────────────────────────────┐
+// │        Frontend (React/Next.js)              │
+// │  PromptComposer Component                    │
+// │  - User enters: "A magical forest"           │
+// │  - Clicks: "Create World"                    │
+// └──────────────┬───────────────────────────────┘
+//                │
+//                ├─────→ POST /api/worlds
+//                │       { prompt: "A magical forest" }
+//                │
+// ┌──────────────▼───────────────────────────────┐
+// │  Next.js API Route (Bridge)                  │
+// │  src/app/api/worlds/route.ts                 │
+// │                                              │
+// │  1. Receives prompt from frontend            │
+// │  2. Calls Python backend /init (once)       │
+// │  3. Calls Python backend /start with prompt │
+// │  4. Returns response formatted for frontend │
+// └──────────────┬───────────────────────────────┘
+//                │
+//                ├─────→ POST http://localhost:8000/start
+//                │       { premise: "A magical forest" }
+//                │
+// ┌──────────────▼───────────────────────────────┐
+// │   Python Backend (FastAPI)                   │
+// │   src/app/backend/server.py:8000            │
+// │                                              │
+// │   /start endpoint:                           │
+// │   - Initialize LLM agent                     │
+// │   - Generate opening scene (narrative)       │
+// │   - Create 2 choice options                  │
+// │   - Build environment_prompt (3D scene desc) │
+// │                                              │
+// │   Returns:                                   │
+// │   {                                          │
+// │     "scene_number": 0,                       │
+// │     "current_scene": "You stand in...",      │
+// │     "options": [                             │
+// │       "Option 1 text",                       │
+// │       "Option 2 text"                        │
+// │     ],                                       │
+// │     "environment": {                         │
+// │       "location_name": "Enchanted Forest",   │
+// │       "environment_prompt": "Dark trees..."  │
+// │     }                                        │
+// │   }                                          │
+// └──────────────┬───────────────────────────────┘
+//                │
+//                ├─────→ Response back to API route
+//                │
+// ┌──────────────▼───────────────────────────────┐
+// │   API Route transforms response              │
+// │   Generates worldId: "world-1739532000000"  │
+// │   Returns to frontend:                       │
+// │   {                                          │
+// │     worldId: "world-...",                    │
+// │     state: "ready",                          │
+// │     initialStory: {                          │
+// │       narrative: "You stand in...",          │
+// │       choices: [                             │
+// │         { id: "c1", text: "Option 1" },     │
+// │         { id: "c2", text: "Option 2" }      │
+// │       ]                                      │
+// │     },                                       │
+// │     environment: {...}                       │
+// │   }                                          │
+// └──────────────┬───────────────────────────────┘
+//                │
+//                ├─────→ Response back to Frontend
+//                │
+// ┌──────────────▼───────────────────────────────┐
+// │        Frontend (React)                      │
+// │  PromptComposer receives worldId             │
+// │  → router.push(`/world/${worldId}`)          │
+// │                                              │
+// │  User redirected to:                         │
+// │  /world/world-1739532000000                  │
+// └──────────────┬───────────────────────────────┘
+//                │
+// ┌──────────────▼───────────────────────────────┐
+// │  World Viewer Page (/world/[worldId])        │
+// │                                              │
+// │  ┌─────────────────────────────────────────┐ │
+// │  │  3D Panorama Viewer (SparkViewer)       │ │
+// │  │  Shows: /demo-pano.jpg (for now)        │ │
+// │  │  Can look around, drag, interact        │ │
+// │  └─────────────────────────────────────────┘ │
+// │  ┌─────────────────────────────────────────┐ │
+// │  │  Story Panel                            │ │
+// │  │  "You stand in an enchanted forest..."  │ │
+// │  ├─────────────────────────────────────────┤ │
+// │  │  [Option 1] [Option 2]                  │ │
+// │  └─────────────────────────────────────────┘ │
+// └──────────────┬───────────────────────────────┘
+//                │
+//         User clicks option 1
+//                │
+// ┌──────────────▼───────────────────────────────┐
+// │  POST /api/worlds/[worldId]/choice           │
+// │  { choiceIndex: 0 }                          │
+// └──────────────┬───────────────────────────────┘
+//                │
+//                ├─────→ POST http://localhost:8000/choose
+//                │       { choice: 1 }
+//                │
+// ┌──────────────▼───────────────────────────────┐
+// │   Python Backend /choose endpoint:           │
+// │   - Record user's choice                     │
+// │   - Generate next scene                      │
+// │   - Create new options                       │
+// │                                              │
+// │   Returns next_scene data                    │
+// └──────────────┬───────────────────────────────┘
+//                │
+//                ├─────→ Response to API route
+//                │
+// ┌──────────────▼───────────────────────────────┐
+// │  API route formats response                  │
+// │  Returns to Frontend                         │
+// └──────────────┬───────────────────────────────┘
+//                │
+// ┌──────────────▼───────────────────────────────┐
+// │   Frontend Updates Story Panel               │
+// │   - New narrative text appears               │
+// │   - New choice buttons                       │
+// │   - User can continue...                     │
+// │                                              │
+// │   User can keep making choices               │
+// │   indefinitely! The story grows              │
+// └──────────────────────────────────────────────┘
+//
+// KEY FILES TO UNDERSTAND:
+// ========================
+//
+// Frontend Side:
+//   - src/components/create/PromptComposer.tsx
+//     → Sends prompt to /api/worlds
+//   
+//   - src/app/world/[worldId]/page.tsx
+//     → Shows 3D viewer + story + choices
+//     → Sends choices to /api/worlds/[worldId]/choice
+//
+// Backend API Bridge:
+//   - src/app/api/worlds/route.ts
+//     → Receives prompt, calls Python /start
+//   
+//   - src/app/api/worlds/[worldId]/choice/route.ts
+//     → Receives choice, calls Python /choose
+//   
+//   - src/app/api/worlds/[worldId]/package/route.ts
+//     → Returns 3D world data for viewer
+//
+// Python Backend:
+//   - src/app/backend/server.py
+//     → FastAPI server running on :8000
+//     → Has /start, /choose, /status, /env, /init endpoints
+//
+// TO CONNECT:
+// ===========
+// 1. Start Python backend: cd src/app/backend && python server.py
+// 2. Start Next.js: npm run dev
+// 3. Go to http://localhost:3000
+// 4. Create a world with a prompt
+// 5. Watch it generate and display!
