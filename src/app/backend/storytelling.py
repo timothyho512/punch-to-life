@@ -10,6 +10,9 @@ from langchain_core.tools import tool
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.prebuilt import create_react_agent
 from langgraph.checkpoint.memory import MemorySaver
+from tools import start_story, choose_option, get_story_status, set_story_state 
+
+tools = [start_story, choose_option, get_story_status]
 
 # ─────────────────────────────────────────────
 # Global story state
@@ -22,66 +25,6 @@ story_state = {
     "scene_number": 0,
     "active": False,
 }
-
-
-# ─────────────────────────────────────────────
-# Tools
-# ─────────────────────────────────────────────
-
-@tool
-def start_story(story_context: str) -> str:
-    """
-    Initialize a new interactive story with the given premise/context.
-    Call this when the user provides their story idea for the first time.
-    Input: the user's story premise or context string.
-    """
-    story_state["context"] = story_context
-    story_state["scene_number"] = 1
-    story_state["active"] = True
-    story_state["history"] = []
-    return f"Story initialized with context: '{story_context}'. Scene 1 will be generated."
-
-
-@tool
-def choose_option(choice: str) -> str:
-    """
-    Advance the story based on the player's choice.
-    Input: '1' or '2' corresponding to the displayed options.
-    """
-    if not story_state["active"]:
-        return "ERROR: No active story. Start a story first."
-    if choice not in ["1", "2"]:
-        return "ERROR: Choice must be '1' or '2'."
-    if not story_state["options"]:
-        return "ERROR: No options available yet."
-
-    idx = int(choice) - 1
-    selected = story_state["options"][idx]
-    story_state["history"].append((story_state["current_scene"], selected))
-    story_state["scene_number"] += 1
-    return f"Player chose option {choice}: '{selected}'. Scene {story_state['scene_number']} will be generated."
-
-
-@tool
-def get_story_status(query: str) -> str:
-    """
-    Returns a summary of the current story progress.
-    Input: any string (ignored).
-    """
-    if not story_state["active"]:
-        return "No story is currently active."
-
-    history_lines = "\n".join(
-        [f"  Scene {i+1} → Chose: {opt}" for i, (_, opt) in enumerate(story_state["history"])]
-    ) or "  (no choices made yet)"
-
-    return (
-        f"Active story: '{story_state['context']}'\n"
-        f"Current scene: #{story_state['scene_number']}\n"
-        f"Decision history:\n{history_lines}\n"
-        f"Current options: {story_state['options']}"
-    )
-
 
 # ─────────────────────────────────────────────
 # Scene generation (direct LLM call, no agent)
@@ -200,6 +143,9 @@ def main():
 
     print("\n✅ Initializing story agent...\n")
 
+    # Make story_state available to tools
+    set_story_state(story_state)
+
     llm = ChatOpenAI(
         model="gpt-4o-mini",
         temperature=0.85,
@@ -256,7 +202,7 @@ def main():
 
         if user_input == "status":
             print("\n" + run_agent("show story status") + "\n")
-            continue
+            continue    
 
         if user_input not in ("1", "2"):
             print("⚠️  Please enter 1 or 2.")
@@ -284,4 +230,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
