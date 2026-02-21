@@ -7,7 +7,7 @@ Uses LangGraph ReAct agent with OpenAI GPT + RAG memory.
 Main orchestrator with all helper functions and game loop.
 """
 
-from generate_scene import get_initial_premise, generate_scene
+from generate_scene import get_initial_premise, generate_scene, feedback_loop_generate_scene
 from storytelling import story_state, initialize_agent, register_story_premise
 from dotenv import load_dotenv
 load_dotenv()
@@ -174,7 +174,7 @@ def main():
     register_story_premise(run_agent, premise)
 
     # Generate and display opening scene
-    scene_text, options = generate_scene(llm, story_state, is_opening=True, trigger=premise)
+    scene_text, options = feedback_loop_generate_scene(llm, story_state)
     story_state["current_scene"] = scene_text
     story_state["options"] = options
     display_scene(scene_text, options, story_state["scene_number"])
